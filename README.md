@@ -1,162 +1,125 @@
 # TapakMasjid
 
-**Aplikasi Sistem Informasi Masjid Privacy-First Berbasis Prinsip Digital Amanah**
+Aplikasi web sistem informasi masjid berbasis *privacy-first* untuk Vercel (Next.js App Router) dan Supabase (PostgreSQL dengan Row Level Security). Dibuat sebagai proyek mandiri Tugas Besar mata kuliah ICT dan Islam oleh Muhammad Jalallullail (NIM `1237050025`, Teknik Informatika UIN Sunan Gunung Djati Bandung).
 
-- **Mata Kuliah**: ICT dan Islam (Tugas Besar Rekayasa Perangkat Lunak dan Etika Islam)
-- **Topik Proyek**: Topik D (Perancangan Aplikasi Privacy-First Berbasis Prinsip Digital Amanah, domain Sistem Informasi Masjid)
-- **Penulis (Dikerjakan Mandiri)**: Muhammad Jalallullail (NIM `1237050025`)
-- **Institusi**: Program Studi Teknik Informatika, UIN Sunan Gunung Djati Bandung
-- **Target Deployment**: Vercel (Next.js App Router) + Supabase (PostgreSQL & Row Level Security)
+## Fitur Utama
 
----
+- **Jadwal shalat tanpa GPS**: Waktu shalat harian untuk 6 kota preset dihitung lokal di kode memakai kriteria Kementerian Agama RI, tanpa izin lokasi dan tanpa panggilan API luar.
+- **Agenda masjid & kas anonim**: Pengurus Takmir mengelola jadwal kegiatan, sedangkan Bendahara mencatat pemasukan dan pengeluaran kas publik dengan label bawaan *Hamba Allah* (pola 16 digit NIK pada label donatur ditolak otomatis).
+- **Catatan pribadi terenkripsi E2EE**: Catatan ibadah atau konsultasi dienkripsi langsung di browser memakai `PBKDF2-SHA256` (210.000 iterasi) dan `AES-256-GCM` sebelum dikirim ke server, sehingga database hanya menyimpan ciphertext.
+- **Kontrol peran RBAC & pendaftaran terkunci**: Pendaftaran akun publik hanya menerima peran `jamaah` (permintaan peran pengurus ditolak dengan HTTP `403`). Pengangkatan atau perubahan peran pengurus (`takmir`, `bendahara`, `auditor_syariah`) dilakukan langsung oleh Takmir dari tab **Pengurus**.
+- **Kendali data & proteksi pelacakan**: Pemilik akun bisa memeriksa data yang disimpan, mengatur lama simpan (30 sampai 1825 hari), mengunduh salinan JSON ber-checksum `SHA-256`, dan menghapus akun secara permanen. Endpoint mutasi memblokir 44 kunci pelacakan (seperti NIK, GPS, IMEI, MAC, sidik jari perangkat) dengan HTTP `422`, dan seluruh aktivitas keamanan dicatat pada log audit *append-only* berantai HMAC-SHA256 yang dilindungi trigger anti-`UPDATE`/`DELETE` di PostgreSQL.
 
-## 1. Latar Belakang & Landasan Syariah
+## Stack & Struktur Folder
 
-Platform digital layanan keumatan sering mengumpulkan data pribadi berlebih (NIK, alamat rumah, nomor telepon, koordinat GPS, hingga pelacak pihak ketiga) yang bertentangan dengan larangan memata-matai (*tajassus*) dan kewajiban menjaga amanah data. **TapakMasjid** dirancang dengan pendekatan *Privacy by Design* yang menerjemahkan prinsip etika Islam langsung ke arsitektur kode, skema basis data, dan kriptografi:
-
-| Prinsip Digital Amanah | Landasan Nash & Kaidah Fikih | Maqashid Syariah | Implementasi Teknis di TapakMasjid |
-| --- | --- | --- | --- |
-| Amanah Pengelolaan Data | QS. An-Nisa [4]: 58 | Hifz al-Nafs & Hifz al-Irdh | RBAC *least privilege*, retensi terbatas, serta dasbor kedaulatan data (Hak Akses, Ekspor JSON ber-SHA-256, dan Hak Hapus Permanen). |
-| Larangan *Tajassus* | QS. Al-Hujurat [49]: 12 | Hifz al-Irdh | Guard Anti-Tajassus menolak HTTP 422 pada bidang pelacakan (NIK, GPS, IMEI, MAC, *device fingerprint*, *fbclid*) dan header `Permissions-Policy: geolocation=()`. |
-| Infaq Anonim | QS. Al-Baqarah [2]: 271; HR. Bukhari no. 660 & Muslim no. 1031 | Hifz al-Mal & Hifz al-Irdh | Buku kas masjid menampilkan pemasukan dan pengeluaran agregat anonim (*Hamba Allah*) dan menolak pola 16 digit NIK pada label donatur. |
-| Kerahasiaan Pribadi | HR. Muslim no. 2564; Kaidah *La dharara wa la dhirara* (HR. Ibn Majah no. 2340) | Hifz al-Nafs & Hifz al-Irdh | Brankas E2EE sisi klien (`PBKDF2-SHA256` 210.000 iterasi + `AES-256-GCM`); server dan DBA hanya menyimpan *ciphertext* buram. |
-| Akuntabilitas Audit | QS. At-Taubah [9]: 119; Prinsip *Al-Shidq* | Hifz al-Din & Hifz al-Mal | Log audit *append-only* berantai hash SHA-256/HMAC + *trigger* PostgreSQL anti-mutasi (`UPDATE`/`DELETE` diblokir). |
-
----
-
-## 2. Arsitektur Sistem & Dependensi
+- **Frontend & API**: Next.js 15 (App Router), React 19, TypeScript (`strict`), Zod
+- **Database**: Supabase PostgreSQL + Row Level Security (`@supabase/supabase-js`), dengan fallback penyimpanan JSON lokal saat pengembangan tanpa kredensial Supabase
+- **Kriptografi**: Web Crypto API (`crypto.subtle`) di browser dan `node:crypto` (`scrypt`, HMAC-SHA256, `timingSafeEqual`) di server
+- **Pengujian**: Vitest, `tsx`
 
 ```text
-+-------------------------------------------------------------------+
-|  Browser Pengguna (Next.js React 19 UI + Web Crypto API E2EE)     |
-|  - Enkripsi & Dekripsi Lokal: PBKDF2-SHA256 (210k) + AES-256-GCM  |
-|  - Jadwal Shalat Lokal (Kriteria Kemenag RI, tanpa izin GPS)      |
-+---------------------------------+---------------------------------+
-                                  | HTTPS + HttpOnly HMAC Cookie
-                                  v
-+-------------------------------------------------------------------+
-|  Vercel Serverless Route Handlers (Next.js 15 App Router / TS)    |
-|  - Anti-Tajassus Guard (src/lib/sharia/policyEngine.ts)           |
-|  - RBAC Policy Engine (jamaah / takmir / bendahara / auditor)     |
-|  - Password KDF (scrypt) & Hash-Chain Audit Engine (HMAC-SHA256)  |
-|  - Dual Storage Adapter (Supabase PostgreSQL / Sandbox Lokal)     |
-+---------------------------------+---------------------------------+
-                                  | @supabase/supabase-js
-                                  v
-+-------------------------------------------------------------------+
-|  Supabase PostgreSQL + Row Level Security (RLS)                   |
-|  - amanah_accounts (pseudonym only, bebas kolom NIK/GPS/HP)       |
-|  - mosque_events & treasury_entries (publik / agregat anonim)     |
-|  - e2ee_vault_records (ciphertext, IV, salt, SHA-256 saja)        |
-|  - sharia_audit_logs (append-only + trigger anti-UPDATE/DELETE)   |
-+-------------------------------------------------------------------+
+src/
+  app/api/          # 19 route handler REST Next.js
+  components/       # Antarmuka 5 tab (Beranda, Catatan Pribadi, Data Saya, Pengurus, Keamanan)
+  lib/
+    crypto/         # Enkripsi E2EE browser, hashing scrypt, HMAC sesi & rantai audit
+    db/             # Adapter Supabase PostgreSQL dan fallback JSON lokal
+    mosque/         # Kalkulator waktu shalat lokal Kemenag RI & helper format
+    sharia/         # Guard Anti-Tajassus (44 kunci + NIK) & matriks RBAC 4 peran
+supabase/
+  migrations/       # Skema 5 tabel, kebijakan RLS, dan trigger immutabilitas audit
+  init_takmir_only.sql
+  seed.sql
+tests/              # 13 pengujian unit & integrasi (Vitest)
+scripts/            # Skrip verifikasi HTTP E2E dan benchmark lokal
 ```
 
-### Dependensi Utama (`package.json`)
-- **Runtime**: `next` (`^15.3.0`), `react` (`^19.1.0`), `react-dom` (`^19.1.0`), `@supabase/supabase-js` (`^2.49.4`), `zod` (`^3.24.2`).
-- **Kriptografi**: Tanpa dependensi kriptografi pihak ketiga; menggunakan standar bawaan **Web Crypto API** (`crypto.subtle`) di klien dan **`node:crypto`** (`scryptSync`, `createHmac`, `timingSafeEqual`) di server.
-- **Pengujian & Benchmark**: `vitest`, `tsx`, `typescript`.
+## Menjalankan di Lokal
 
----
+Prasyarat: Node.js 20+ dan npm 10+.
 
-## 3. Instalasi & Menjalankan Secara Lokal
-
-### Prasyarat
-- Node.js `>= 20.x` (diuji pada Node.js `v24.18.0`)
-- npm `>= 10.x`
-
-### Langkah Cepat (Mode Sandbox Lokal, Tanpa Konfigurasi Eksternal)
 ```bash
 npm install
 npm run dev
 ```
-Buka `http://localhost:3000`. Jika variabel lingkungan Supabase belum diisi, aplikasi otomatis berjalan pada **Mode Sandbox Lokal** dengan 4 akun uji bawaan (kata sandi `Amanah2026!`):
-- `jamaah_demo` (peran `jamaah`)
-- `takmir_amanah` (peran `takmir`)
-- `bendahara_amanah` (peran `bendahara`)
-- `auditor_amanah` (peran `auditor_syariah`)
 
----
+Buka `http://localhost:3000`. Jika variabel Supabase belum diisi, aplikasi otomatis memakai penyimpanan JSON lokal dengan 4 akun contoh (kata sandi `Amanah2026!`):
 
-## 4. Konfigurasi Supabase & Deployment ke Vercel
+- `jamaah_demo` (`jamaah`)
+- `takmir_amanah` (`takmir`)
+- `bendahara_amanah` (`bendahara`)
+- `auditor_amanah` (`auditor_syariah`)
 
-### A. Setup Supabase PostgreSQL + RLS
+Tombol **Mode Penguji** di footer membuka panel bantu pengujian seperti perpindahan akun uji dan tampilan cuplikan ciphertext mentah.
+
+## Setup Supabase & Deploy ke Vercel
+
+### 1. Siapkan database Supabase
+
 1. Buat proyek baru di [Supabase](https://supabase.com/).
-2. Buka **SQL Editor** dan jalankan berkas migrasi penuh [001_tapakmasjid_schema.sql](supabase/migrations/001_tapakmasjid_schema.sql). Berkas ini membuat 5 tabel privacy-first, mengaktifkan **Row Level Security (RLS)** pada seluruh tabel, dan memasang *trigger* `prevent_audit_log_mutation()` pada `sharia_audit_logs`.
-3. Jalankan salah satu inisialisasi awal:
-   - [init_takmir_only.sql](supabase/init_takmir_only.sql) jika ingin agenda dan kas mulai kosong (`Rp 0`) dengan 1 akun Takmir awal (`takmir_masjid`).
-   - [seed.sql](supabase/seed.sql) jika ingin langsung terisi akun contoh, 4 agenda, dan 5 mutasi kas awal.
-4. Salin `Project URL`, `anon key`, dan `service_role key` dari **Project Settings -> API**.
-5. Salin `.env.example` menjadi `.env.local` dan lengkapi nilainya:
+2. Buka **SQL Editor**, lalu jalankan isi berkas [supabase/migrations/001_tapakmasjid_schema.sql](supabase/migrations/001_tapakmasjid_schema.sql) untuk membuat 5 tabel, mengaktifkan RLS, dan memasang trigger anti-mutasi pada log audit.
+3. Pilih salah satu skrip awal:
+   - Jalankan [supabase/init_takmir_only.sql](supabase/init_takmir_only.sql) jika ingin masjid mulai dengan agenda dan kas kosong (`Rp 0`) serta satu akun Takmir awal (`takmir_masjid` / `Amanah2026!`).
+   - Jalankan [supabase/seed.sql](supabase/seed.sql) jika ingin mengisi 4 akun contoh, 4 agenda, dan 5 transaksi kas awal.
+
+### 2. Ambil kunci API dan buat secret lokal
+
+1. Di Dashboard Supabase, buka **Project Settings -> Data API** lalu salin **Project URL** untuk `NEXT_PUBLIC_SUPABASE_URL`.
+2. Buka **Project Settings -> API Keys**, lalu salin:
+   - **Publishable key** (atau `anon` di tab Legacy) untuk `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+   - **Secret key** (atau `service_role` di tab Legacy) untuk `SUPABASE_SERVICE_ROLE_KEY`.
+3. Buat dua kunci rahasia acak untuk sesi dan rantai audit:
+   ```bash
+   node -e "console.log('AMANAH_SESSION_SECRET=' + require('crypto').randomBytes(32).toString('hex')); console.log('AMANAH_AUDIT_HMAC_KEY=' + require('crypto').randomBytes(32).toString('hex'))"
+   ```
+4. Salin [.env.example](.env.example) menjadi `.env.local` dan lengkapi nilainya:
    ```bash
    NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-key>
-   SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
-   AMANAH_SESSION_SECRET=<32+ karakter acak>
-   AMANAH_AUDIT_HMAC_KEY=<32+ karakter acak>
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=<publishable-atau-anon-key>
+   SUPABASE_SERVICE_ROLE_KEY=<secret-atau-service-role-key>
+   AMANAH_SESSION_SECRET=<hasil-random-hex-1>
+   AMANAH_AUDIT_HMAC_KEY=<hasil-random-hex-2>
+   NEXT_PUBLIC_MOSQUE_NAME=Masjid Darussalam Bandung
+   NEXT_PUBLIC_MOSQUE_CITY=Bandung
    ```
-   Setelah variabel Supabase terisi, aplikasi otomatis menyimpan data ke Supabase PostgreSQL.
 
-### B. Deploy ke Vercel
-1. Unggah repositori ke GitHub/GitLab.
-2. Impor repositori di dashboard [Vercel](https://vercel.com/) (berkas [vercel.json](vercel.json) sudah mengatur framework Next.js dan region Singapura `sin1`).
-3. Masukkan seluruh variabel dari `.env.example` ke **Vercel Project Settings -> Environment Variables**.
-4. Klik **Deploy**.
+### 3. Deploy ke Vercel
 
----
+1. Push repositori ke GitHub.
+2. Impor repositori di [Vercel](https://vercel.com/) (berkas [vercel.json](vercel.json) sudah mengatur region fungsi ke Singapura `sin1`).
+3. Tambahkan seluruh variabel environment di atas ke **Project Settings -> Environment Variables**, lalu klik **Deploy**.
 
-## 5. Dokumentasi API
+## Ringkasan Endpoint API
 
-Seluruh endpoint mutasi (`POST`/`PATCH`) melewati `parseAndGuardJson()` yang memblokir atribut *tajassus* dengan HTTP `422 Unprocessable Entity` (`code: "TAJASSUS_BLOCKED"`).
+Seluruh endpoint mutasi melewati `parseAndGuardJson()` yang mengembalikan HTTP `422` (`TAJASSUS_BLOCKED`) jika menemukan atribut pelacakan atau pola NIK 16 digit.
 
-| Metode & Endpoint | Otorisasi | Fungsi |
+| Endpoint | Akses | Fungsi |
 | --- | --- | --- |
-| `GET /api/health` | Publik | Status layanan, mode penyimpanan aktif, dan jaminan privasi. |
-| `GET /api/public/overview?city=bandung` | Publik | Jadwal shalat lokal deterministik, agenda masjid, ringkasan kas anonim, dalil syariat, dan matriks RBAC. |
-| `POST /api/auth/register` | Publik | Registrasi akun pseudonim khusus `jamaah` (menolak eskalasi peran dengan HTTP `403`) + kuki sesi `HttpOnly`. |
-| `POST /api/auth/login` | Publik | Autentikasi pseudonim + kata sandi (`scrypt`). |
-| `POST /api/auth/logout` | Terautentikasi | Menghapus kuki sesi dan mencatat log audit. |
-| `GET /api/auth/me` | Opsional | Memeriksa sesi aktif. |
-| `GET /api/events` | Publik | Daftar agenda kegiatan masjid. |
-| `POST /api/events` | `takmir` | Menambah agenda masjid baru (menolak peran lain dengan HTTP `403`). |
-| `DELETE /api/events/[id]` | `takmir` | Menghapus agenda masjid. |
-| `GET /api/stewards/roles` | `takmir` | Daftar akun pseudonim untuk pengelolaan peran pengurus. |
-| `PATCH /api/stewards/roles` | `takmir` | Mengangkat atau mengubah peran pengurus masjid (dengan proteksi anti-turun-peran diri sendiri). |
-| `GET /api/treasury` | Publik | Rekap saldo dan daftar transaksi kas anonim. |
-| `POST /api/treasury` | `bendahara` | Mencatat pemasukan/pengeluaran kas anonim (menolak NIK 16 digit). |
-| `GET /api/vault` | Pemilik Akun | Mengambil daftar amplop *ciphertext* E2EE milik akun aktif. |
-| `POST /api/vault` | Pemilik Akun | Menyimpan amplop *ciphertext* `AES-256-GCM` (menolak bidang *plaintext*). |
-| `DELETE /api/vault/[id]` | Pemilik Akun | Menghapus satu amplop *ciphertext* milik akun aktif. |
-| `GET /api/sovereignty/access` | Pemilik Akun | Laporan Hak Akses: atribut tersimpan, atribut yang ditolak, metadata brankas, dan riwayat audit pribadi. |
-| `PATCH /api/sovereignty/retention` | Pemilik Akun | Memperbarui durasi retensi data (30 hingga 1825 hari). |
-| `GET /api/sovereignty/export` | Pemilik Akun | Mengunduh paket ekspor JSON portabel ber-checksum `SHA-256`. |
-| `POST /api/sovereignty/erase` | Pemilik Akun | Hak Hapus Permanen & *Cryptographic Shredding* akun + seluruh brankas E2EE. |
-| `GET /api/audit` | Publik / Peran | Riwayat audit sesuai cakupan peran (penuh untuk `auditor_syariah`). |
-| `GET /api/audit/verify` | Publik / Peran | Verifikasi kriptografis seluruh rantai hash `sharia_audit_logs`. |
-| `POST /api/privacy/tajassus-probe` | Publik / Peran | Endpoint uji langsung penolakan payload *tajassus* (HTTP `422`). |
+| `GET /api/health`, `GET /api/public/overview` | Publik | Status layanan, jadwal shalat lokal, agenda, rekap kas, dalil, dan matriks RBAC |
+| `POST /api/auth/register\|login\|logout`, `GET /api/auth/me` | Publik / Sesi | Registrasi khusus `jamaah`, login `scrypt`, kuki sesi `HttpOnly` HMAC |
+| `GET/POST /api/events`, `DELETE /api/events/[id]` | Publik / `takmir` | Lihat, tambah, dan hapus agenda masjid |
+| `GET/PATCH /api/stewards/roles` | `takmir` | Lihat akun terdaftar dan ubah peran pengurus (mencegah penurunan peran sendiri) |
+| `GET/POST /api/treasury` | Publik / `bendahara` | Lihat saldo dan catat mutasi kas anonim |
+| `GET/POST /api/vault`, `DELETE /api/vault/[id]` | Pemilik akun | Simpan, baca, dan hapus amplop ciphertext E2EE (menolak teks biasa) |
+| `GET/PATCH/POST /api/sovereignty/*` | Pemilik akun | Lihat data tersimpan, ubah retensi, ekspor JSON SHA-256, dan hapus permanen |
+| `GET /api/audit`, `GET /api/audit/verify`, `POST /api/privacy/tajassus-probe` | Publik / Peran | Riwayat audit sesuai peran, cek keutuhan rantai hash, dan uji penolakan HTTP `422` |
 
----
-
-## 6. Pengujian Otomatis & Benchmark Empiris
+## Pengujian
 
 ```bash
-npm run typecheck           # Pemeriksaan tipe TypeScript strict
-npm test                    # 13 unit & integration tests (Vitest)
-npm run benchmark           # Benchmark empiris kriptografi & policy engine -> docs/benchmark-results.json
-npm run build               # Production build Next.js untuk Vercel
+npm run typecheck           # Cek tipe TypeScript (tsc --noEmit)
+npm test                    # 13 uji unit & integrasi (Vitest)
+npm run build               # Build produksi Next.js
 ```
 
-Pengujian integrasi *end-to-end* terhadap server berjalan (`npm run start`):
+Untuk menguji alur HTTP *end-to-end* secara langsung terhadap server yang sedang berjalan (`npm run start`):
+
 ```bash
 npx tsx scripts/verify-live-e2e.ts
 ```
 
----
+Untuk mengukur ulang waktu eksekusi kriptografi dan guard kebijakan secara lokal:
 
-## 7. Daftar Dokumen Akademik Pendukung
-
-- [docs/Proposal_Proyek_Milestone1.md](docs/Proposal_Proyek_Milestone1.md): Dokumen Proposal Proyek (Milestone 1).
-- [docs/Laporan_Ilmiah_IEEE_TapakMasjid.pdf](docs/Laporan_Ilmiah_IEEE_TapakMasjid.pdf) & [docs/Laporan_Ilmiah_IEEE_TapakMasjid.tex](docs/Laporan_Ilmiah_IEEE_TapakMasjid.tex): Laporan Ilmiah format IEEE (2 kolom, 8-12 halaman).
-- [docs/Naskah_Video_Demo_TapakMasjid.md](docs/Naskah_Video_Demo_TapakMasjid.md): Naskah video demo 7-10 menit (1080p) & persiapan Q&A sidang.
-- [docs/Pernyataan_Transparansi_AI.md](docs/Pernyataan_Transparansi_AI.md): Lembar pernyataan kontribusi mandiri dan transparansi penggunaan AI generatif (Pasal 7.2).
-- [docs/benchmark-results.json](docs/benchmark-results.json): Data mentah hasil pengukuran benchmark empiris.
+```bash
+npm run benchmark
+```
