@@ -1,0 +1,31 @@
+{
+  "name": "tapakmasjid",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TapakMasjid: Sistem Informasi Masjid Privacy-First Berbasis Prinsip Digital Amanah (Vercel + Supabase)",
+  "author": "Muhammad Jalallullail (1237050025) - Teknik Informatika UIN Sunan Gunung Djati Bandung",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "benchmark": "tsx scripts/run-benchmark.ts"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "next": "^15.3.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
